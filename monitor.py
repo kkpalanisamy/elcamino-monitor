@@ -1,0 +1,89 @@
+import hashlib
+import os
+import re
+import sys
+import requests
+from bs4 import BeautifulSoup
+
+URL = "https://www.elcaminohealth.org/community/volunteer/auxiliary/applications"
+HASH_FILE = "last_hash.txt"
+NTFY_TOPIC = os.environ.get("NTFY_TOPIC")
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    )
+}
+
+
+def fetch_junior_section() -> str:
+    resp = requests.get(URL, headers=HEADERS, timeout=20)
+    resp.raise_for_status()
+    soup = BeautifulSoup(resp.text, "html.parser")
+
+    # Remove scripts/styles that might have dynamic tokens
+    for tag in soup(["script", "style", "noscript"]):
+        tag.decompose()
+
+    full_text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
+
+    # Isolate the Junior Auxiliary block to avoid false alarms from other page edits
+    match = re.search(r"Junior Auxiliary Volunteers.*", full_text, re.IGNORECASE)
+    return match.group(0)[:2000] if match else full_text
+
+
+def send_alert(title: str, message: str, priority: str = "high"):
+    if not NTFY_TOPIC:
+        print("NTFY_TOPIC not set; skipping notification.")
+        return
+    requests.post(
+        f"https://ntfy.sh/{NTFY_TOPIC}",
+        data=message.encode("utf-8"),
+        headers={
+            "Title": title,
+            "Priority": priority,
+            "Click": URL,
+            "Tags": "rotating_light",
+        },
+        timeout=15,
+    )
+
+
+def main():
+    content = fetch_junior_section()
+    current_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+    if not os.path.exists(HASH_FILE):
+        with open(HASH_FILE, "w") as f:
+            f.write(current_hash)
+        send_alert(
+            "El Camino Monitor Active",
+            "Baseline saved. You will be alerted as soon as the Junior Auxiliary section changes.",
+            priority="default",
+        )
+        print("Baseline hash created.")
+        return
+
+    with open(HASH_FILE, "r") as f:
+        previous_hash = f.read().strip()
+
+    if current_hash != previous_hash:
+        with open(HASH_FILE, "w") as f:
+            f.write(current_hash)
+        send_alert(
+            "El Camino Junior Auxiliary Updated!",
+            "The applications page just changed. Tap to open immediately.",
+            priority="urgent",
+        )
+        print("Change detected! Alert sent.")
+    else:
+        print("No change detected.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
