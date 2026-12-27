@@ -1,0 +1,40 @@
+name: Monitor El Camino Junior Auxiliary
+
+on:
+  schedule:
+    # Runs every 5 minutes (Note: GitHub cron can have a few minutes of jitter)
+    - cron: "*/5 * * * *"
+  workflow_dispatch: # Allows you to test it manually
+
+permissions:
+  contents: write
+
+jobs:
+  check-page:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install requests beautifulsoup4
+
+      - name: Run monitor script
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: python monitor.py
+
+      - name: Commit updated hash if changed
+        run: |
+          if [[ -n $(git status --porcelain) ]]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add last_hash.txt
+            git commit -m "Update baseline hash"
+            git push
+          fi
