@@ -1,4 +1,4 @@
-import hashlib
+import difflib
 import os
 import re
 import sys
@@ -6,7 +6,7 @@ import requests
 from bs4 import BeautifulSoup
 
 URL = "https://www.elcaminohealth.org/community/volunteer/auxiliary/applications"
-HASH_FILE = "last_hash.txt"
+STATE_FILE = "last_content.txt"
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC")
 
 HEADERS = {
@@ -30,19 +30,31 @@ def fetch_junior_section() -> str:
 
     full_text = re.sub(r"\s+", " ", main_area.get_text(" ", strip=True))
     match = re.search(r"Junior Auxiliary Volunteers.*", full_text, re.IGNORECASE)
-    section_text = match.group(0)[:2000] if match else full_text
+    section_text = match.group(0)[:1200] if match else full_text[:1200]
 
-    # Only capture links inside the main content, stripping dynamic query params
+    # Only capture application-related links and remove dynamic query parameters.
     links = sorted({
         a["href"].strip().split("?")[0]
         for a in main_area.find_all("a", href=True)
+        if any(
+            keyword in a["href"].lower()
+            for keyword in (
+                "junior",
+                "seminar",
+                "register",
+                "apply",
+                "eventbrite",
+                "signup",
+                "form",
+                "aux",
+            )
+        )
     })
-    return section_text + "\n" + "\n".join(links)
+    return section_text + "\n\nLINKS:\n" + "\n".join(links)
 
 
 def send_alert(title: str, message: str, priority: str = "high"):
     if not NTFY_TOPIC:
-        print("NTFY_TOPIC not set; skipping notification.")
         return
     requests.post(
         f"https://ntfy.sh/{NTFY_TOPIC}",
@@ -58,32 +70,31 @@ def send_alert(title: str, message: str, priority: str = "high"):
 
 
 def main():
-    content = fetch_junior_section()
-    current_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    current = fetch_junior_section()
 
-    if not os.path.exists(HASH_FILE):
-        with open(HASH_FILE, "w") as f:
-            f.write(current_hash)
-        send_alert(
-            "El Camino Monitor Active",
-            "Baseline saved. You will be alerted as soon as the Junior Auxiliary section changes.",
-            priority="default",
-        )
-        print("Baseline hash created.")
+    if not os.path.exists(STATE_FILE):
+        with open(STATE_FILE, "w", encoding="utf-8") as f:
+            f.write(current)
+        print("Baseline saved:\n", current)
         return
 
-    with open(HASH_FILE, "r") as f:
-        previous_hash = f.read().strip()
+    with open(STATE_FILE, "r", encoding="utf-8") as f:
+        previous = f.read()
 
-    if current_hash != previous_hash:
-        with open(HASH_FILE, "w") as f:
-            f.write(current_hash)
+    if current != previous:
+        diff = "\n".join(
+            difflib.unified_diff(
+                previous.splitlines(), current.splitlines(), lineterm=""
+            )
+        )
+        print("CHANGE DETECTED:\n", diff)
+        with open(STATE_FILE, "w", encoding="utf-8") as f:
+            f.write(current)
         send_alert(
             "El Camino Junior Auxiliary Updated!",
             "The applications page just changed. Tap to open immediately.",
             priority="urgent",
         )
-        print("Change detected! Alert sent.")
     else:
         print("No change detected.")
 
