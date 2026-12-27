@@ -22,15 +22,16 @@ def fetch_junior_section() -> str:
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
 
-    # Remove scripts/styles that might have dynamic tokens
     for tag in soup(["script", "style", "noscript"]):
         tag.decompose()
 
     full_text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
-
-    # Isolate the Junior Auxiliary block to avoid false alarms from other page edits
     match = re.search(r"Junior Auxiliary Volunteers.*", full_text, re.IGNORECASE)
-    return match.group(0)[:2000] if match else full_text
+    section_text = match.group(0)[:2000] if match else full_text
+
+    # Also capture all link URLs on the page so silent hyperlink additions trigger an alert
+    links = sorted({a["href"].strip() for a in soup.find_all("a", href=True)})
+    return section_text + "\n" + "\n".join(links)
 
 
 def send_alert(title: str, message: str, priority: str = "high"):
