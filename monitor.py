@@ -22,15 +22,21 @@ def fetch_junior_section() -> str:
     resp.raise_for_status()
     soup = BeautifulSoup(resp.text, "html.parser")
 
-    for tag in soup(["script", "style", "noscript"]):
+    for tag in soup(["script", "style", "noscript", "header", "footer", "nav"]):
         tag.decompose()
 
-    full_text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
+    # Focus on the main content area if present
+    main_area = soup.find("main") or soup
+
+    full_text = re.sub(r"\s+", " ", main_area.get_text(" ", strip=True))
     match = re.search(r"Junior Auxiliary Volunteers.*", full_text, re.IGNORECASE)
     section_text = match.group(0)[:2000] if match else full_text
 
-    # Also capture all link URLs on the page so silent hyperlink additions trigger an alert
-    links = sorted({a["href"].strip() for a in soup.find_all("a", href=True)})
+    # Only capture links inside the main content, stripping dynamic query params
+    links = sorted({
+        a["href"].strip().split("?")[0]
+        for a in main_area.find_all("a", href=True)
+    })
     return section_text + "\n" + "\n".join(links)
 
 
